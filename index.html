@@ -350,7 +350,8 @@ async function supaLoad(){
 }
 
 async function supaSave(v){
-  var opts = {method:"PATCH", headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY,"Prefer":"return=representation"}};
+  var token = (currentUser && currentUser.token) ? currentUser.token : SUPA_KEY;
+  var opts = {method:"PATCH", headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+token,"Prefer":"return=representation"}};
   opts.body = JSON.stringify({pat:v.pat,pk:v.pk,veh:v.veh,anio:v.anio,und:v.und,chasis:v.chasis,motor:v.motor,aseg:v.aseg,tseg:v.tseg,seguro:v.seguro,vtv:v.vtv,imp:v.imp,km:v.km,lsrv:v.lsrv,estado:v.estado,taller:v.taller,obs:v.obs,telepase_id:v.telepase_id||null});
   var r = await fetch(SUPA_URL+"/rest/v1/vehiculos?id=eq."+v.id, opts);
   console.log("supaSave status:", r.status, "id="+v.id);
@@ -366,17 +367,25 @@ async function supaInsert(v){
 }
 
 async function supaLoadRepsySrvs(){
+  var token = (currentUser && currentUser.token) ? currentUser.token : SUPA_KEY;
+  console.log("Cargando reps/srvs con token:", token ? token.slice(0,20)+"..." : "NINGUNO");
   var dataR = await supaFetch("/rest/v1/reparaciones?select=*&order=fecha.desc","GET");
-  if(dataR && dataR.length){
+  console.log("dataR raw:", dataR);
+  if(dataR && Array.isArray(dataR) && dataR.length){
     reps = dataR.map(function(r){
       return {id:r.id, fid:r.vehiculo_id, fecha:r.fecha||"", desc:r.descripcion||"", taller:r.taller||"", costo:r.costo||0};
     });
+  } else {
+    reps = [];
   }
   var dataS = await supaFetch("/rest/v1/servicios?select=*&order=fecha.desc","GET");
-  if(dataS && dataS.length){
+  console.log("dataS raw:", dataS);
+  if(dataS && Array.isArray(dataS) && dataS.length){
     srvs = dataS.map(function(r){
       return {id:r.id, fid:r.vehiculo_id, fecha:r.fecha||"", km:r.km||0, tipo:r.descripcion||"", notas:r.notas||""};
     });
+  } else {
+    srvs = [];
   }
   renderDetail();
   console.log("Reparaciones:", reps.length, "Services:", srvs.length);
