@@ -322,11 +322,15 @@ document.addEventListener("keydown",function(e){
 });
 
 async function supaFetch(path, method, body){
-  var opts = {method:method||"GET", headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}};
+  var token = (currentUser && currentUser.token) ? currentUser.token : SUPA_KEY;
+  var opts = {method:method||"GET", headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+token}};
   if(body) opts.body = JSON.stringify(body);
   var r = await fetch(SUPA_URL+path, opts);
   if(!r.ok){ console.error("Supabase error",r.status,await r.text()); return null; }
-  return method==="PATCH"||method==="DELETE" ? true : r.json();
+  if(method==="DELETE") return true;
+  var text = await r.text();
+  if(!text || text==="null" || text==="[]") return method==="POST" ? true : [];
+  try{ return JSON.parse(text); } catch(e){ return method==="POST" ? true : null; }
 }
 
 async function supaLoad(){
@@ -335,19 +339,19 @@ async function supaLoad(){
     flota = data.map(function(r){
       return {id:r.id,pat:r.pat,pk:r.pk,veh:r.veh,anio:r.anio,und:r.und,
               chasis:r.chasis||"",motor:r.motor||"",aseg:r.aseg||"",tseg:r.tseg||"",
-              nro_pol:r.nro_pol||"",
               seguro:r.seguro||"",vtv:r.vtv||"",imp:r.imp||"",km:r.km||0,
               lsrv:r.lsrv||0,estado:r.estado||"disponible",taller:r.taller||"",obs:r.obs||"",
               telepase_id:r.telepase_id||""};
     });
     renderSel(); renderDetail();
     console.log("Flota cargada desde Supabase:",flota.length,"vehiculos");
+    supaLoadRepsySrvs();
   }
 }
 
 async function supaSave(v){
   var opts = {method:"PATCH", headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY,"Prefer":"return=representation"}};
-  opts.body = JSON.stringify({pat:v.pat,pk:v.pk,veh:v.veh,anio:v.anio,und:v.und,chasis:v.chasis,motor:v.motor,aseg:v.aseg,tseg:v.tseg,nro_pol:v.nro_pol||null,seguro:v.seguro,vtv:v.vtv,imp:v.imp,km:v.km,lsrv:v.lsrv,estado:v.estado,taller:v.taller,obs:v.obs,telepase_id:v.telepase_id||null});
+  opts.body = JSON.stringify({pat:v.pat,pk:v.pk,veh:v.veh,anio:v.anio,und:v.und,chasis:v.chasis,motor:v.motor,aseg:v.aseg,tseg:v.tseg,seguro:v.seguro,vtv:v.vtv,imp:v.imp,km:v.km,lsrv:v.lsrv,estado:v.estado,taller:v.taller,obs:v.obs,telepase_id:v.telepase_id||null});
   var r = await fetch(SUPA_URL+"/rest/v1/vehiculos?id=eq."+v.id, opts);
   console.log("supaSave status:", r.status, "id="+v.id);
   return r.ok;
@@ -359,6 +363,45 @@ async function supaInsert(v){
      aseg:v.aseg,tseg:v.tseg,seguro:v.seguro,vtv:v.vtv,imp:v.imp,km:v.km,
      lsrv:v.lsrv,estado:v.estado,taller:v.taller,obs:v.obs});
   return r;
+}
+
+async function supaLoadRepsySrvs(){
+  var dataR = await supaFetch("/rest/v1/reparaciones?select=*&order=fecha.desc","GET");
+  if(dataR && dataR.length){
+    reps = dataR.map(function(r){
+      return {id:r.id, fid:r.vehiculo_id, fecha:r.fecha||"", desc:r.descripcion||"", taller:r.taller||"", costo:r.costo||0};
+    });
+  }
+  var dataS = await supaFetch("/rest/v1/servicios?select=*&order=fecha.desc","GET");
+  if(dataS && dataS.length){
+    srvs = dataS.map(function(r){
+      return {id:r.id, fid:r.vehiculo_id, fecha:r.fecha||"", km:r.km||0, tipo:r.descripcion||"", notas:r.notas||""};
+    });
+  }
+  renderDetail();
+  console.log("Reparaciones:", reps.length, "Services:", srvs.length);
+}
+
+async function supaInsertRep(rep){
+  var token = (currentUser && currentUser.token) ? currentUser.token : SUPA_KEY;
+  var r = await fetch(SUPA_URL+"/rest/v1/reparaciones", {
+    method:"POST",
+    headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+token,"Prefer":"return=minimal"},
+    body:JSON.stringify({vehiculo_id:rep.fid, fecha:rep.fecha, descripcion:rep.desc, taller:rep.taller, costo:rep.costo||null})
+  });
+  console.log("supaInsertRep status:", r.status);
+  return r.ok;
+}
+
+async function supaInsertSrv(srv){
+  var token = (currentUser && currentUser.token) ? currentUser.token : SUPA_KEY;
+  var r = await fetch(SUPA_URL+"/rest/v1/servicios", {
+    method:"POST",
+    headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+token,"Prefer":"return=minimal"},
+    body:JSON.stringify({vehiculo_id:srv.fid, fecha:srv.fecha, km:srv.km||null, descripcion:srv.tipo, notas:srv.notas||null})
+  });
+  console.log("supaInsertSrv status:", r.status);
+  return r.ok;
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -505,7 +548,6 @@ function renderDetail(){
     var extraInputs="";
     if(field==="seguro"){
       extraInputs+="<input type='text' class='ie-aseg' placeholder='Aseguradora' value='"+(v.aseg||"")+"' style='width:100%;border:1px solid #d0ceca;border-radius:6px;padding:5px 8px;font-size:12px;margin-bottom:5px;font-family:inherit'>";
-      extraInputs+="<input type='text' class='ie-nropol' placeholder='Nro. de póliza' value='"+(v.nro_pol||"")+"' style='width:100%;border:1px solid #d0ceca;border-radius:6px;padding:5px 8px;font-size:12px;margin-bottom:5px;font-family:monospace'>";
       extraInputs+="<select class='ie-tseg' style='width:100%;border:1px solid #d0ceca;border-radius:6px;padding:5px 8px;font-size:12px;margin-bottom:5px;font-family:inherit'>";
       var opts=["Todo riesgo","Todo riesgo con franquicia","Terceros completo","Terceros basico"];
       for(var k=0;k<opts.length;k++) extraInputs+="<option"+(v.tseg===opts[k]?" selected":"")+">"+opts[k]+"</option>";
@@ -531,7 +573,7 @@ function renderDetail(){
   }
 
 
-  var segSub=(v.aseg||"Sin aseguradora")+(v.nro_pol?" · Pól. "+v.nro_pol:"")+(v.seguro?" - "+(sd<=0?"Vencido hace "+Math.abs(sd)+"d":sd>365?"Vigente":lbl(sd)):" - Completar");
+  var segSub=(v.aseg||"Sin aseguradora")+(v.seguro?" - "+(sd<=0?"Vencido hace "+Math.abs(sd)+"d":sd>365?"Vigente":lbl(sd)):" - Completar");
   var vtvSub=v.vtv?(vd<=0?"Vencida hace "+Math.abs(vd)+"d":vd>365?"Vigente":lbl(vd)):"Completar fecha";
   var impSub=v.imp?(id<=0?"Vencido hace "+Math.abs(id)+"d":id>365?"Vigente":lbl(id)):"Completar fecha";
   var srvC=v.km>0?(kpct>=1?"dal":kpct>=0.7?"dwn":"dok"):"dwn";
@@ -588,7 +630,6 @@ function renderDetail(){
     +(v.telepase_id?v.telepase_id:'<span style="font-size:10px">+ Agregar</span>')
     +' <i class="ti ti-pencil" style="font-size:9px;color:var(--tx3)"></i></div></div>';
   if(v.aseg) h+='<div><div class="vm-label">Aseg.</div><div class="vm-val nm">'+v.aseg+'</div></div>';
-  if(v.nro_pol) h+='<div><div class="vm-label">Póliza</div><div class="vm-val" style="font-family:monospace;font-size:11px">'+v.nro_pol+'</div></div>';
   h+='</div></div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">'+badge;
   if(tmT>0) h+='<span style="font-size:11px;color:var(--red);font-weight:600"><i class="ti ti-alert-triangle" style="font-size:11px"></i> $'+nAR(tmT)+'</span>';
   h+='</div></div>';
@@ -647,10 +688,9 @@ function saveIE2(uid,field,vid){
   var dateEl=wrap.querySelector(".ie-date");
   if(dateEl && dateEl.value) v[field]=dateEl.value;
   if(field==="seguro"){
-    var ae=wrap.querySelector(".ie-aseg"), te=wrap.querySelector(".ie-tseg"), pe=wrap.querySelector(".ie-nropol");
-    if(ae) v.aseg=ae.value;
+    var ae=wrap.querySelector(".ie-aseg"), te=wrap.querySelector(".ie-tseg");
+    if(ae && ae.value) v.aseg=ae.value;
     if(te && te.value) v.tseg=te.value;
-    if(pe) v.nro_pol=pe.value;
   }
   renderSel(); renderDetail();
 }
@@ -678,17 +718,13 @@ function saveIE(field,vid){ saveIE2("ie-"+vid+"-"+field, field, vid); }
 function saveIE2(uid,field,vid){
   var v=flota.find(function(f){return f.id===vid;});
   if(!v){ console.error("saveIE2: vehiculo no encontrado id="+vid); return; }
-  var wrap=document.getElementById(uid);
-  var dateEl=wrap?wrap.querySelector(".ie-date"):document.getElementById(uid+"-date");
+  var dateEl=document.getElementById(uid+"-date");
   console.log("saveIE2 uid="+uid+" field="+field+" vid="+vid+" dateEl="+dateEl+" val="+(dateEl?dateEl.value:"null"));
   if(dateEl && dateEl.value) v[field]=dateEl.value;
   if(field==="seguro"){
-    var ae=wrap?wrap.querySelector(".ie-aseg"):null;
-    var te=wrap?wrap.querySelector(".ie-tseg"):null;
-    var pe=wrap?wrap.querySelector(".ie-nropol"):null;
+    var ae=document.getElementById(uid+"-aseg"), te=document.getElementById(uid+"-tseg");
     if(ae) v.aseg=ae.value;
-    if(te && te.value) v.tseg=te.value;
-    if(pe) v.nro_pol=pe.value;
+    if(te) v.tseg=te.value;
   }
   console.log("Guardando en Supabase id="+v.id+" "+field+"="+v[field]);
   supaSave(v).then(function(r){ console.log("Supabase PATCH result:", r); });
@@ -859,11 +895,15 @@ function saveModal(){
     flota.push({id:Date.now(),pat:gv("f-pat").toUpperCase(),pk:gv("f-pat").replace(/[^A-Z0-9]/gi,"").toUpperCase(),veh:gv("f-veh"),anio:parseInt(gv("f-anio"))||0,und:gv("f-und"),chasis:gv("f-chasis"),motor:gv("f-motor"),aseg:gv("f-aseg"),tseg:gv("f-tseg"),seguro:gv("f-seg"),vtv:gv("f-vtv"),imp:gv("f-imp"),km:km,lsrv:0,estado:"disponible",taller:"",obs:""});
   } else if(mtype==="servicio"){
     var km=parseInt(gv("f-km"))||0, vid=parseInt(gv("f-vid"));
-    srvs.push({id:Date.now(),fid:vid,fecha:gv("f-fecha"),km:km,tipo:gv("f-tipo"),notas:gv("f-notas")});
+    var newSrv={id:Date.now(),fid:vid,fecha:gv("f-fecha"),km:km,tipo:gv("f-tipo"),notas:gv("f-notas")};
+    srvs.push(newSrv);
     var v=flota.find(function(f){return f.id===vid;});
     if(v){v.lsrv=km;v.km=Math.max(v.km,km); supaSave(v);}
+    supaInsertSrv(newSrv).then(function(r){ if(r) supaLoadRepsySrvs(); });
   } else if(mtype==="reparacion"){
-    reps.push({id:Date.now(),fid:parseInt(gv("f-vid")),fecha:gv("f-fecha"),desc:gv("f-desc"),taller:gv("f-taller"),costo:parseFloat(gv("f-costo"))||0});
+    var newRep={id:Date.now(),fid:parseInt(gv("f-vid")),fecha:gv("f-fecha"),desc:gv("f-desc"),taller:gv("f-taller"),costo:parseFloat(gv("f-costo"))||0};
+    reps.push(newRep);
+    supaInsertRep(newRep).then(function(r){ if(r) supaLoadRepsySrvs(); });
   } else if(mtype&&mtype.indexOf("salida_")===0){
     var vid2=parseInt(mtype.slice(7));
     var v=flota.find(function(f){return f.id===vid2;});
@@ -873,7 +913,11 @@ function saveModal(){
       var taller=gv("f-taller");
       var km2=parseInt(gv("f-km"))||v.km;
       v.estado="disponible"; v.km=km2;
-      if(desc||costo) reps.push({id:Date.now(),fid:vid2,fecha:gv("f-fecha"),desc:desc||"Salida de taller",taller:taller,costo:costo});
+      if(desc||costo){
+        var salRep={id:Date.now(),fid:vid2,fecha:gv("f-fecha"),desc:desc||"Salida de taller",taller:taller,costo:costo};
+        reps.push(salRep);
+        supaInsertRep(salRep).then(function(r){ if(r) supaLoadRepsySrvs(); });
+      }
       v.obs="";
     }
   } else if(mtype&&mtype.indexOf("ingreso_")===0){
