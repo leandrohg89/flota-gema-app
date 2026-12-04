@@ -299,7 +299,7 @@ async function doLogin(){
     document.getElementById("sb-user").textContent=email;
     document.getElementById("login-screen").style.display="none";
     document.getElementById("app").style.display="flex";
-    renderSel(); renderDetail(); supaLoad(); cargarBadgeReportes();
+    renderSel(); renderDetail(); supaLoad(); supaLoadRepsySrvs(); cargarBadgeReportes();
   } catch(e){
     err.textContent="Error de conexión. Intentá de nuevo.";
     btn.disabled=false; btn.textContent="Ingresar";
